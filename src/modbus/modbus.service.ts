@@ -6,6 +6,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import ModbusRTU from 'modbus-serial';
 
 export interface ModbusSnapshot {
@@ -21,6 +22,25 @@ export interface ModbusSnapshot {
 }
 
 export interface TemperatureWriteResult {
+  topic: string;
+  messageId: string;
+  payload: {
+    value: number;
+    unitid: string;
+    fc: 6;
+    address: number;
+    quantity: '1';
+    messageId: string;
+  };
+  unitId: number;
+  responseBuffer: { address: number; value: number };
+  input: {
+    topic: string;
+    messageId: string;
+    payload: TemperatureWriteResult['payload'];
+    unitId: number;
+    responseBuffer: { address: number; value: number };
+  };
   register: number;
   requestedValue: number;
   writtenValue: number;
@@ -128,39 +148,45 @@ export class ModbusService implements OnModuleInit, OnModuleDestroy {
         const writeResult = await this.sendModbusRequest(() =>
           client.writeRegister(this.temperatureRegister, value),
         );
-        let readBackValue: number | null = null;
-        let verificationError: string | undefined;
-        try {
-          const readResult = await this.sendModbusRequest(() =>
-            client.readHoldingRegisters(this.temperatureRegister, 1),
-          );
-          readBackValue = readResult.data[0];
-        } catch (error) {
-          verificationError = this.errorMessage(error);
-          this.logger.warn(
-            `Temperature register ${this.temperatureRegister} was written, but read-back failed: ${verificationError}`,
-          );
-        }
+        const topic = `modbus/temperature/${this.temperatureRegister}`;
+        const messageId = randomBytes(12).toString('hex');
+        const payload: TemperatureWriteResult['payload'] = {
+          value: writeResult.value,
+          unitid: String(this.unitId),
+          fc: 6,
+          address: this.temperatureRegister,
+          quantity: '1',
+          messageId,
+        };
         const result: TemperatureWriteResult = {
+          topic,
+          messageId,
+          payload,
+          unitId: this.unitId,
+          responseBuffer: {
+            address: this.temperatureRegister,
+            value: writeResult.value,
+          },
+          input: {
+            topic,
+            messageId,
+            payload,
+            unitId: this.unitId,
+            responseBuffer: {
+              address: this.temperatureRegister,
+              value: writeResult.value,
+            },
+          },
           register: this.temperatureRegister,
           requestedValue: value,
           writtenValue: writeResult.value,
-          readBackValue,
-          verified: readBackValue === value,
-          ...(verificationError ? { verificationError } : {}),
+          readBackValue: null,
+          verified: false,
           writtenAt: new Date().toISOString(),
         };
 
-        if (readBackValue !== null && !result.verified) {
-          throw new BadGatewayException({
-            message:
-              'Temperature write was sent, but register read-back did not match',
-            ...result,
-          });
-        }
-
         this.logger.log(
-          `Temperature register ${this.temperatureRegister} set to ${value} and verified`,
+          `Temperature register ${this.temperatureRegister} write acknowledged with value ${writeResult.value}`,
         );
         return result;
       } catch (error) {
@@ -178,7 +204,7 @@ export class ModbusService implements OnModuleInit, OnModuleDestroy {
         }
         await this.closeClient();
         throw new BadGatewayException({
-          message: `Modbus temperature write/read-back failed: ${message}`,
+          message: `Modbus temperature write failed: ${message}`,
           modbusRequest: diagnostic.modbusRequest,
           modbusResponses: diagnostic.modbusResponses,
         });

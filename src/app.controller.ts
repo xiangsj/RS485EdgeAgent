@@ -33,7 +33,7 @@ export class AppController {
 
   <section>
     <h2>调节温度</h2>
-    <input id="tempInput" type="number" step="0.1" placeholder="目标温度 ℃" />
+    <input id="tempInput" type="number" step="1" min="16" max="33" inputmode="numeric" placeholder="目标温度 ℃" />
     <button id="tempBtn">设定温度</button>
     <pre id="tempOutput">输入温度后点击按钮</pre>
   </section>
@@ -58,8 +58,18 @@ export class AppController {
     });
 
     const tempOutput = document.getElementById('tempOutput');
+    const tempInput = document.getElementById('tempInput');
+    // 仅允许整数：拦截小数点/科学计数法等输入，并过滤非数字字符
+    tempInput.addEventListener('keydown', (e) => {
+      if (['.', ',', 'e', 'E', '+', '-'].includes(e.key)) {
+        e.preventDefault();
+      }
+    });
+    tempInput.addEventListener('input', () => {
+      tempInput.value = tempInput.value.replace(/\D/g, '');
+    });
     document.getElementById('tempBtn').addEventListener('click', async () => {
-      const value = document.getElementById('tempInput').value;
+      const value = tempInput.value;
       if (value === '') {
         tempOutput.textContent = '请先输入温度值';
         return;
