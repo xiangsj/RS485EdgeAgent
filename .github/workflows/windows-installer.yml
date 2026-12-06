@@ -1,0 +1,81 @@
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js for build
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+
+      - name: Install pnpm
+        run: npm install --global pnpm@12.18.0
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build NestJS Agent
+        run: pnpm run build
+
+      - name: Create isolated production deployment
+        shell: pwsh
+        run: |
+          $packageRoot = Join-Path $env:GITHUB_WORKSPACE 'deploy/windows/_package'
+          if (Test-Path $packageRoot) { Remove-Item $packageRoot -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+          pnpm --filter rs485-edge-agent --prod deploy (Join-Path $packageRoot 'app')
+          if ($LASTEXITCODE -ne 0) { throw 'pnpm deploy failed' }
+          New-Item -ItemType Directory -Force -Path (Join-Path $packageRoot 'runtime') | Out-Null
+
+      - name: Download and verify bundled Node.js runtime
+        shell: pwsh
+        run: |
+          $version = 'v24.22.3'
+          $archiveName = "node-$version-win-x64.zip"
+          $baseUrl = "https://nodejs.org/dist/$version"
+          $archivePath = Join-Path $env:RUNNER_TEMP $archiveName
+          Invoke-WebRequest "$baseUrl/$archiveName" -OutFile $archivePath
+          $checksums = (Invoke-WebRequest "$baseUrl/SHASUMS256.txt").Content
+          $line = $checksums -split "`n" | Where-Object { $_ -match "\s+$([regex]::Escape($archiveName))\s*$" } | Select-Object -First 1
+          if (-not $line) { throw "Checksum for $archiveName was not found" }
+          $expected = ($line.Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw 'Node.js runtime checksum mismatch' }
+          $extractPath = Join-Path $env:RUNNER_TEMP 'node-runtime'
+          Expand-Archive $archivePath -DestinationPath $extractPath -Force
+          $nodeDir = Join-Path $extractPath "node-$version-win-x64"
+          Copy-Item (Join-Path $nodeDir '*') (Join-Path $env:GITHUB_WORKSPACE 'deploy/windows/_package/runtime') -Recurse -Force
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: winget install --id JRSoftware.InnoSetup.7 --exact --silent --accept-package-agreements --accept-source-agreements
+
+      - name: Compile self-contained installer
+        shell: pwsh
+        run: |
+          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $compiler = Join-Path $programFilesX86 'Inno Setup 7/ISCC.exe'
+          if (-not (Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
+          & $compiler (Join-Path $env:GITHUB_WORKSPACE 'deploy/windows/Rs485EdgeAgent.iss')
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RS485EdgeAgent-Setup-x64
+          path: deploy/windows/_package/output/RS485EdgeAgent-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 14

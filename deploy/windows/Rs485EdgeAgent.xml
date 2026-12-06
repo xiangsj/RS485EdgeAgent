@@ -1,0 +1,19 @@
+<service>
+  <id>Rs485EdgeAgent</id>
+  <name>RS-485 Edge Agent</name>
+  <description>现场 RS-485 设备采集与控制服务</description>
+  <executable>%BASE%\..\runtime\node.exe</executable>
+  <arguments>"%BASE%\..\app\dist\main.js"</arguments>
+  <workingdirectory>%BASE%\..\app</workingdirectory>
+  <env name="HOST" value="127.0.0.1"/>
+  <env name="PORT" value="3000"/>
+  <env name="MB_TCP_HOST" value="192.168.1.200"/>
+  <env name="MB_TCP_PORT" value="505"/>
+  <env name="MB_UNIT_ID" value="1"/>
+  <env name="MB_START_ADDRESS" value="0"/>
+  <env name="MB_QUANTITY" value="7"/>
+  <logpath>C:\ProgramData\RS485EdgeAgent\logs</logpath>
+  <log mode="roll"/>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="10 sec"/>
+</service>
