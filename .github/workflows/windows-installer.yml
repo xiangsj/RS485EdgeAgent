@@ -61,14 +61,27 @@ jobs:
 
       - name: Install Inno Setup
         shell: pwsh
-        run: winget install --id JRSoftware.InnoSetup.7 --exact --silent --accept-package-agreements --accept-source-agreements
+        run: |
+          winget install --id JRSoftware.InnoSetup.7 --exact --silent --accept-package-agreements --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "winget install failed with exit code $LASTEXITCODE; falling back to Chocolatey"
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          $candidates = @(
+            Get-ChildItem -Path "$env:ProgramFiles\Inno Setup*\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue
+            Get-ChildItem -Path "$env:LOCALAPPDATA\Programs\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue
+          )
+          if (-not $candidates) { throw 'ISCC.exe not found after installing Inno Setup' }
+          $iscc = ($candidates | Select-Object -First 1).FullName
+          Write-Host "Using Inno Setup compiler: $iscc"
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Compile self-contained installer
         shell: pwsh
         run: |
-          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
-          $compiler = Join-Path $programFilesX86 'Inno Setup 7/ISCC.exe'
-          if (-not (Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
+          $compiler = $env:ISCC_PATH
+          if (-not $compiler -or -not (Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
           & $compiler (Join-Path $env:GITHUB_WORKSPACE 'deploy/windows/Rs485EdgeAgent.iss')
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
 
