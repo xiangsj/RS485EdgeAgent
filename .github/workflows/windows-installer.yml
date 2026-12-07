@@ -36,9 +36,20 @@ jobs:
           $packageRoot = Join-Path $env:GITHUB_WORKSPACE 'deploy/windows/_package'
           if (Test-Path $packageRoot) { Remove-Item $packageRoot -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
-          pnpm --filter rs485-edge-agent --prod deploy (Join-Path $packageRoot 'app')
+          pnpm --filter rs485-edge-agent --prod --config.node-linker=hoisted deploy (Join-Path $packageRoot 'app')
           if ($LASTEXITCODE -ne 0) { throw 'pnpm deploy failed' }
           New-Item -ItemType Directory -Force -Path (Join-Path $packageRoot 'runtime') | Out-Null
+
+      - name: Verify deployment contains no symlinks
+        shell: pwsh
+        run: |
+          $nodeModules = Join-Path $env:GITHUB_WORKSPACE 'deploy/windows/_package/app/node_modules'
+          if (-not (Test-Path $nodeModules)) { throw "node_modules not found: $nodeModules" }
+          $reparsePoints = Get-ChildItem -Path $nodeModules -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue
+          if ($reparsePoints) {
+            $reparsePoints | ForEach-Object { Write-Host "Reparse point: $($_.FullName)" }
+            throw 'node_modules contains symlinks/junctions which Inno Setup cannot preserve; ensure --config.node-linker=hoisted is in effect'
+          }
 
       - name: Download and verify bundled Node.js runtime
         shell: pwsh
